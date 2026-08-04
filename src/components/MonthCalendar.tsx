@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Slot } from "@/lib/sheets";
 
 const MONTHS_GENITIVE = [
@@ -98,112 +98,129 @@ export default function MonthCalendar({ slots, onSelect }: MonthCalendarProps) {
   const selectedSlots = selectedDate ? (slotsByDate[selectedDate] || []) : [];
   const selectedDateObj = selectedDate ? new Date(selectedDate + "T00:00:00") : null;
 
+  // On narrow screens the time list sits under the grid — bring it into view
+  // when a day is picked so the respondent doesn't have to scroll manually.
+  const slotsRef = useRef<HTMLDivElement>(null);
+  function pickDate(iso: string) {
+    setSelectedDate(iso);
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
+      requestAnimationFrame(() => {
+        slotsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+  }
+
   return (
-    <div>
-      {/* Month header */}
-      <div className="flex items-center justify-between mb-5">
-        <button
-          onClick={() => setViewMonth(addMonths(viewMonth, -1))}
-          disabled={!canGoBack}
-          aria-label="Предыдущий месяц"
-          className="w-10 h-10 flex items-center justify-center rounded-full bg-card-bg text-foreground hover:bg-border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-          </svg>
-        </button>
-        <p className="font-semibold text-foreground text-lg">
-          {MONTHS_GENITIVE[viewMonth.getMonth()]} {viewMonth.getFullYear()}
-        </p>
-        <button
-          onClick={() => setViewMonth(addMonths(viewMonth, 1))}
-          disabled={!canGoForward}
-          aria-label="Следующий месяц"
-          className="w-10 h-10 flex items-center justify-center rounded-full bg-card-bg text-foreground hover:bg-border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-          </svg>
-        </button>
-      </div>
+    <div className="grid gap-5 md:grid-cols-[19rem_minmax(0,1fr)] md:gap-8 md:items-start">
+      {/* Calendar column — capped width so the grid stays compact */}
+      <div className="w-full max-w-[20rem] mx-auto md:mx-0">
+        {/* Month header */}
+        <div className="flex items-center justify-between mb-3">
+          <button
+            onClick={() => setViewMonth(addMonths(viewMonth, -1))}
+            disabled={!canGoBack}
+            aria-label="Предыдущий месяц"
+            className="w-8 h-8 flex items-center justify-center rounded-full bg-card-bg text-foreground hover:bg-border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <p className="font-semibold text-foreground">
+            {MONTHS_GENITIVE[viewMonth.getMonth()]} {viewMonth.getFullYear()}
+          </p>
+          <button
+            onClick={() => setViewMonth(addMonths(viewMonth, 1))}
+            disabled={!canGoForward}
+            aria-label="Следующий месяц"
+            className="w-8 h-8 flex items-center justify-center rounded-full bg-card-bg text-foreground hover:bg-border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
 
-      {/* Weekday labels */}
-      <div className="grid grid-cols-7 gap-1 mb-2">
-        {WEEKDAY_LABELS.map((wd) => (
-          <div key={wd} className="text-center text-xs text-text-secondary uppercase tracking-wide py-1">
-            {wd}
-          </div>
-        ))}
-      </div>
+        {/* Weekday labels */}
+        <div className="grid grid-cols-7 gap-1 mb-1">
+          {WEEKDAY_LABELS.map((wd) => (
+            <div key={wd} className="text-center text-[11px] text-text-secondary uppercase tracking-wide">
+              {wd}
+            </div>
+          ))}
+        </div>
 
-      {/* Calendar grid */}
-      <div className="grid grid-cols-7 gap-1 mb-6">
-        {cells.map((cell, i) => {
-          if (cell.type === "blank") {
-            return <div key={`b${i}`} aria-hidden className="aspect-square" />;
-          }
-          const daySlots = slotsByDate[cell.iso] || [];
-          const hasSlots = daySlots.length > 0;
-          const isToday = cell.iso === todayIso;
-          const isSelected = cell.iso === selectedDate;
+        {/* Calendar grid */}
+        <div className="grid grid-cols-7 gap-1">
+          {cells.map((cell, i) => {
+            if (cell.type === "blank") {
+              return <div key={`b${i}`} aria-hidden className="h-10" />;
+            }
+            const daySlots = slotsByDate[cell.iso] || [];
+            const hasSlots = daySlots.length > 0;
+            const isToday = cell.iso === todayIso;
+            const isSelected = cell.iso === selectedDate;
 
-          return (
-            <button
-              key={cell.iso}
-              type="button"
-              disabled={!hasSlots}
-              onClick={() => setSelectedDate(cell.iso)}
-              className={`aspect-square flex flex-col items-center justify-center rounded-xl transition-all ${
-                isSelected
-                  ? "bg-accent text-white"
-                  : hasSlots
-                    ? "bg-card-bg text-foreground hover:bg-border cursor-pointer"
-                    : "text-text-secondary/40 cursor-default"
-              } ${isToday && !isSelected ? "ring-1 ring-accent/40" : ""}`}
-            >
-              <span className={`text-sm font-medium ${isSelected ? "text-white" : ""}`}>
-                {cell.date.getDate()}
-              </span>
-              {hasSlots && (
-                <span
-                  className={`mt-0.5 inline-block w-1.5 h-1.5 rounded-full ${
-                    isSelected ? "bg-white" : "bg-accent"
-                  }`}
-                />
-              )}
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={cell.iso}
+                type="button"
+                disabled={!hasSlots}
+                onClick={() => pickDate(cell.iso)}
+                className={`h-10 flex flex-col items-center justify-center rounded-lg transition-all ${
+                  isSelected
+                    ? "bg-accent text-white"
+                    : hasSlots
+                      ? "bg-card-bg text-foreground hover:bg-border cursor-pointer"
+                      : "text-text-secondary/40 cursor-default"
+                } ${isToday && !isSelected ? "ring-1 ring-accent/40" : ""}`}
+              >
+                <span className="text-sm font-medium leading-none">
+                  {cell.date.getDate()}
+                </span>
+                {hasSlots && (
+                  <span
+                    className={`mt-1 inline-block w-1 h-1 rounded-full ${
+                      isSelected ? "bg-white" : "bg-accent"
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Time slots for selected day */}
-      {selectedDate && selectedDateObj && (
-        <div>
-          <h3 className="text-sm font-semibold text-foreground mb-3">
-            {selectedDateObj.getDate()} {MONTHS_GENITIVE[selectedDateObj.getMonth()].toLowerCase()}, {WEEKDAY_LABELS[mondayBasedDay(selectedDateObj)]}
-          </h3>
-          {selectedSlots.length === 0 ? (
-            <p className="text-text-secondary text-sm bg-card-bg rounded-xl p-4 text-center">
-              На этот день нет свободных слотов
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {selectedSlots
-                .sort((a, b) => a.time.localeCompare(b.time))
-                .map((slot) => (
-                  <button
-                    key={slot.id}
-                    onClick={() => onSelect(slot)}
-                    className="bg-card-bg hover:bg-accent hover:text-white px-3 py-2.5 rounded-xl text-sm font-medium text-foreground transition-colors"
-                  >
-                    {slot.time}
-                    <span className="text-xs opacity-70 ml-1">· {slot.duration_minutes} мин</span>
-                  </button>
-                ))}
-            </div>
-          )}
-        </div>
-      )}
+      <div ref={slotsRef} className="scroll-mt-4 md:sticky md:top-6">
+        {selectedDate && selectedDateObj && (
+          <>
+            <h3 className="text-sm font-semibold text-foreground mb-2">
+              {selectedDateObj.getDate()} {MONTHS_GENITIVE[selectedDateObj.getMonth()].toLowerCase()}, {WEEKDAY_LABELS[mondayBasedDay(selectedDateObj)]}
+            </h3>
+            {selectedSlots.length === 0 ? (
+              <p className="text-text-secondary text-sm bg-card-bg rounded-xl p-4 text-center">
+                На этот день нет свободных слотов
+              </p>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-3 gap-2 md:max-h-[22rem] md:overflow-y-auto md:pr-1">
+                {[...selectedSlots]
+                  .sort((a, b) => a.time.localeCompare(b.time))
+                  .map((slot) => (
+                    <button
+                      key={slot.id}
+                      onClick={() => onSelect(slot)}
+                      className="bg-card-bg hover:bg-accent hover:text-white px-2 py-2 rounded-xl text-foreground transition-colors"
+                    >
+                      <span className="block text-sm font-medium leading-tight">{slot.time}</span>
+                      <span className="block text-[11px] opacity-70 leading-tight">{slot.duration_minutes} мин</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
