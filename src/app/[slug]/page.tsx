@@ -163,13 +163,16 @@ export default function EventPage({ params }: { params: Promise<{ slug: string }
 
   return (
     <main className="min-h-screen bg-white">
-      <div className="max-w-3xl mx-auto px-4 py-8 sm:py-12">
-        <div className="mb-6">
+      <div className="max-w-2xl mx-auto px-4 py-8 sm:py-12">
+        <div className="mb-6 text-center">
           <h1 className="text-2xl sm:text-3xl font-display font-bold text-foreground mb-1.5">
             {event?.name || "Запись на встречу"}
           </h1>
           <p className="text-sm text-text-secondary">
-            Выберите удобный слот · время по Москве (MSK, UTC+3) · бронирование не позднее, чем за {MIN_BOOKING_LEAD_HOURS} часа
+            Выберите удобный слот · время по Москве (MSK, UTC+3)
+          </p>
+          <p className="text-xs text-text-secondary mt-0.5">
+            Бронирование не позднее, чем за {MIN_BOOKING_LEAD_HOURS} часа до встречи
           </p>
         </div>
 
