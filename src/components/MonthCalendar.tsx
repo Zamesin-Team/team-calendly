@@ -115,48 +115,48 @@ export default function MonthCalendar({ slots, onSelect }: MonthCalendarProps) {
   return (
     // One panel holding both halves: the grid on the left, the times on the
     // right behind a divider, so the block reads as a single centred card.
-    <div className="bg-card-bg rounded-2xl p-4 sm:p-6">
-      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_14rem] md:gap-6">
+    <div className="bg-card-bg rounded-3xl p-5 sm:p-8">
+      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_22rem] md:gap-8">
         {/* Calendar */}
         <div>
           {/* Month header */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-5">
             <button
               onClick={() => setViewMonth(addMonths(viewMonth, -1))}
               disabled={!canGoBack}
               aria-label="Предыдущий месяц"
-              className="w-9 h-9 flex items-center justify-center rounded-full bg-white text-foreground hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              className="w-10 h-10 flex items-center justify-center rounded-full bg-white text-foreground hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
               </svg>
             </button>
-            <p className="font-semibold text-foreground">
+            <p className="font-semibold text-foreground text-lg">
               {MONTHS_GENITIVE[viewMonth.getMonth()]} {viewMonth.getFullYear()}
             </p>
             <button
               onClick={() => setViewMonth(addMonths(viewMonth, 1))}
               disabled={!canGoForward}
               aria-label="Следующий месяц"
-              className="w-9 h-9 flex items-center justify-center rounded-full bg-white text-foreground hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              className="w-10 h-10 flex items-center justify-center rounded-full bg-white text-foreground hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
               </svg>
             </button>
           </div>
 
           {/* Weekday labels */}
-          <div className="grid grid-cols-7 gap-1.5 mb-1.5">
+          <div className="grid grid-cols-7 gap-2 mb-2">
             {WEEKDAY_LABELS.map((wd) => (
-              <div key={wd} className="text-center text-[11px] text-text-secondary uppercase tracking-wide">
+              <div key={wd} className="text-center text-xs text-text-secondary uppercase tracking-wide">
                 {wd}
               </div>
             ))}
           </div>
 
           {/* Calendar grid */}
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-2">
             {cells.map((cell, i) => {
               if (cell.type === "blank") {
                 return <div key={`b${i}`} aria-hidden className="aspect-square" />;
@@ -172,7 +172,7 @@ export default function MonthCalendar({ slots, onSelect }: MonthCalendarProps) {
                   type="button"
                   disabled={!hasSlots}
                   onClick={() => pickDate(cell.iso)}
-                  className={`aspect-square flex flex-col items-center justify-center rounded-xl transition-all ${
+                  className={`aspect-square flex flex-col items-center justify-center rounded-2xl transition-all ${
                     isSelected
                       ? "bg-accent text-white font-semibold shadow-sm"
                       : hasSlots
@@ -180,10 +180,10 @@ export default function MonthCalendar({ slots, onSelect }: MonthCalendarProps) {
                         : "text-text-secondary/40 cursor-default"
                   } ${isToday && !isSelected ? "ring-1 ring-accent/40" : ""}`}
                 >
-                  <span className="text-sm leading-none">{cell.date.getDate()}</span>
+                  <span className="text-base leading-none">{cell.date.getDate()}</span>
                   {hasSlots && (
                     <span
-                      className={`mt-1 inline-block w-1 h-1 rounded-full ${
+                      className={`mt-1.5 inline-block w-1.5 h-1.5 rounded-full ${
                         isSelected ? "bg-white" : "bg-accent"
                       }`}
                     />
@@ -197,31 +197,33 @@ export default function MonthCalendar({ slots, onSelect }: MonthCalendarProps) {
         {/* Time slots for the selected day */}
         <div
           ref={slotsRef}
-          className="scroll-mt-4 border-t border-border pt-4 md:border-t-0 md:pt-0 md:border-l md:pl-6"
+          className="scroll-mt-4 border-t border-border pt-5 md:border-t-0 md:pt-0 md:border-l md:pl-8"
         >
           {selectedDate && selectedDateObj && (
             <>
-              <div className="mb-3">
-                <h3 className="text-sm font-semibold text-foreground">
+              <div className="mb-4">
+                <h3 className="text-base font-semibold text-foreground">
                   {selectedDateObj.getDate()} {MONTHS_GENITIVE[selectedDateObj.getMonth()].toLowerCase()}, {WEEKDAY_LABELS[mondayBasedDay(selectedDateObj)]}
                 </h3>
                 {sortedSlots.length > 0 && (
-                  <p className="text-xs text-text-secondary mt-0.5">
+                  <p className="text-sm text-text-secondary mt-0.5">
                     Свободно: {sortedSlots.length}
                   </p>
                 )}
               </div>
               {sortedSlots.length === 0 ? (
-                <p className="text-text-secondary text-sm bg-white rounded-xl p-4 text-center">
+                <p className="text-text-secondary text-sm bg-white rounded-2xl p-5 text-center">
                   На этот день нет свободных слотов
                 </p>
               ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-1 gap-2 md:max-h-[19rem] md:overflow-y-auto md:pr-1">
+                // Two columns on desktop: ~16 slots fit before the list needs
+                // scrolling, and the column still lines up with the grid height.
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-2 gap-2 md:max-h-[26rem] md:overflow-y-auto md:pr-1">
                   {sortedSlots.map((slot) => (
                     <button
                       key={slot.id}
                       onClick={() => onSelect(slot)}
-                      className="group flex flex-col md:flex-row md:items-center md:justify-between gap-0.5 px-3 py-2.5 rounded-xl bg-white text-foreground border border-transparent hover:border-accent hover:bg-accent hover:text-white transition-colors"
+                      className="group flex flex-col items-center gap-0.5 px-3 py-3 rounded-xl bg-white text-foreground border border-transparent hover:border-accent hover:bg-accent hover:text-white transition-colors"
                     >
                       <span className="text-sm font-medium leading-tight">{slot.time}</span>
                       <span className="text-[11px] text-text-secondary group-hover:text-white/80 leading-tight">
