@@ -1,36 +1,28 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# team-calendly — запись на встречи
 
-## Getting Started
+Сервис записи респондентов и кандидатов на встречи. Как пользоваться — в [INSTRUCTIONS.md](INSTRUCTIONS.md).
 
-First, run the development server:
+- Next.js 16, своей базы нет: данные в Google Таблице (листы `Events`, `Slots`, `Blocks`).
+- События ставятся в Google Calendar через сервис-аккаунт, письма уходят через EmailJS из браузера.
+
+## Локально
 
 ```bash
+cp .env.example .env.local   # заполнить значения
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Деплой (k3s, как остальные сервисы Zamesin-Team)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Harbor → Trivy → `service-template` → k3s-01, workflow `.github/workflows/deploy.yml`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Ветка | Куда | Адрес |
+|---|---|---|
+| `develop` | staging | `team-calendly.stg.zmsn.org` |
+| `main` | production | host из `deploy/values.prod.yaml` |
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Секреты и настройки — в Vault: `secret/zmsn/team-calendly/staging` и `secret/zmsn/team-calendly/prod`. Список ключей — [.env.example](.env.example). В образ они не попадают, приходят в под при запуске; после правки в Vault под нужно перезапустить.
+- `NEXT_PUBLIC_*` читаются на сервере при запуске и отдаются браузеру через `/api/public-config` — поэтому один образ работает и на стейдже, и на проде.
+- Служебное: `/api/health` (проверки k3s), `/api/metrics` (Prometheus).
+- Скрипты из `scripts/` запускаются вручную с машины разработчика (`npx tsx scripts/<имя>.ts` с `.env.local`), в образ не входят.

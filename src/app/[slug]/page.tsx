@@ -7,6 +7,7 @@ import { generateGoogleCalendarUrl } from "@/lib/calendar";
 import { MIN_BOOKING_LEAD_HOURS } from "@/lib/conflict";
 import MonthCalendar from "@/components/MonthCalendar";
 import BookingModal from "@/components/BookingModal";
+import { loadPublicConfig } from "@/lib/public-config";
 
 interface BookedInfo {
   slot: Slot;
@@ -23,6 +24,7 @@ export default function EventPage({ params }: { params: Promise<{ slug: string }
   const [notFound, setNotFound] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<Slot | null>(null);
   const [bookedInfo, setBookedInfo] = useState<BookedInfo | null>(null);
+  const [defaultZoom, setDefaultZoom] = useState("");
 
   async function fetchData() {
     setLoading(true);
@@ -63,6 +65,10 @@ export default function EventPage({ params }: { params: Promise<{ slug: string }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
+  useEffect(() => {
+    loadPublicConfig().then((cfg) => setDefaultZoom(cfg.zoomLink));
+  }, []);
+
   function handleBooked(candidateName: string) {
     if (selectedSlot) {
       setBookedInfo({ slot: selectedSlot, candidateName });
@@ -83,8 +89,6 @@ export default function EventPage({ params }: { params: Promise<{ slug: string }
       </main>
     );
   }
-
-  const defaultZoom = process.env.NEXT_PUBLIC_ZOOM_LINK || "";
 
   if (bookedInfo && event) {
     const { slot, candidateName } = bookedInfo;

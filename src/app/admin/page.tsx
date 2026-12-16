@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Slot, Event, Block, ZoomAccount } from "@/lib/sheets";
 import { accountsAvailability } from "@/lib/conflict";
+import { loadPublicConfig } from "@/lib/public-config";
 
 const MONTHS_GENITIVE = [
   "января", "февраля", "марта", "апреля", "мая", "июня",
@@ -34,14 +35,13 @@ function slugify(name: string) {
     .replace(/^-|-$/g, "");
 }
 
-const DEFAULT_ZOOM = process.env.NEXT_PUBLIC_ZOOM_LINK || "";
-
 export default function AdminPage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [slots, setSlots] = useState<Slot[]>([]);
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [zoomAccounts, setZoomAccounts] = useState<ZoomAccount[]>([]);
   const [loading, setLoading] = useState(true);
+  const [defaultZoom, setDefaultZoom] = useState("");
 
   // Zoom account form
   const [zaEmail, setZaEmail] = useState("");
@@ -103,6 +103,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     fetchAll();
+    loadPublicConfig().then((cfg) => setDefaultZoom(cfg.zoomLink));
   }, []);
 
   async function handleAddEvent(e: React.FormEvent) {
@@ -307,9 +308,9 @@ export default function AdminPage() {
       slots,
       blocks,
       events,
-      defaultZoom: DEFAULT_ZOOM,
+      defaultZoom: defaultZoom,
     });
-  }, [slotDate, slotTime, slotDuration, zoomAccounts, slots, blocks, events]);
+  }, [slotDate, slotTime, slotDuration, zoomAccounts, slots, blocks, events, defaultZoom]);
 
   const blockAccountsAvailability = useMemo(() => {
     if (!blockDate || !blockTime || zoomAccounts.length === 0) return {};
@@ -321,9 +322,9 @@ export default function AdminPage() {
       slots,
       blocks,
       events,
-      defaultZoom: DEFAULT_ZOOM,
+      defaultZoom: defaultZoom,
     });
-  }, [blockDate, blockTime, blockDuration, zoomAccounts, slots, blocks, events]);
+  }, [blockDate, blockTime, blockDuration, zoomAccounts, slots, blocks, events, defaultZoom]);
   const filteredSlots = slotFilter === "all"
     ? futureSlots
     : futureSlots.filter((s) => s.event_id === slotFilter);
@@ -712,7 +713,7 @@ export default function AdminPage() {
                   <div className="space-y-2">
                     {availableSlots.map((s) => {
                       const ev = eventById(s.event_id);
-                      const slotZoom = s.zoom_link || ev?.zoom_link || DEFAULT_ZOOM;
+                      const slotZoom = s.zoom_link || ev?.zoom_link || defaultZoom;
                       const slotAcc = accountByLink(slotZoom);
                       return (
                         <div key={s.id} className="bg-white rounded-xl px-4 py-3 flex items-center justify-between gap-3">
@@ -888,7 +889,7 @@ export default function AdminPage() {
                 <div className="space-y-2">
                   {bookedSlots.map((s) => {
                     const ev = eventById(s.event_id);
-                    const slotZoom = s.zoom_link || ev?.zoom_link || DEFAULT_ZOOM;
+                    const slotZoom = s.zoom_link || ev?.zoom_link || defaultZoom;
                     const slotAcc = accountByLink(slotZoom);
                     return (
                       <div key={s.id} className="bg-white rounded-xl px-4 py-3 flex items-start justify-between gap-3">

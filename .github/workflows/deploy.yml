@@ -1,0 +1,362 @@
+## Workflow деплоя team-calendly — копия из Zamesin-Team/landing-boilerplate-k3s.
+##
+## Branch routing:
+##   develop → namespace=staging, host=team-calendly.stg.zmsn.org
+##   main    → namespace=production, host из values.prod.yaml (выставит ZIS)
+##
+## Required GitHub repo secrets (кладёт ZIS-провижининг, шаг write_repo_secrets):
+##   HARBOR_USERNAME, HARBOR_PASSWORD, KUBECONFIG_B64, GH_PAT, TRIVY_SERVER_TOKEN
+
+name: deploy
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  HARBOR_REGISTRY: r.zmsn.org
+  HARBOR_PROJECT: zmsn
+  SERVICE_NAME: ${{ github.event.repository.name }}
+  CHART_VERSION: "0.5.5"
+
+jobs:
+  validate:
+    concurrency:
+      group: validate-${{ github.ref }}
+      cancel-in-progress: true
+    # Skip всего workflow на push в template-репо: template сам себя не должен
+    # деплоить (placeholder __SERVICE_NAME__ не заменён, helm values имеет шаблонное
+    # имя сервиса, и т.д.). При создании клона из template `is_template: false` —
+    # workflow побежит как обычно. PR-events валидируются всегда (включая template),
+    # чтобы не терять защиту code review.
+    # build и deploy зависят от validate через `needs:` → cascading skip.
+    if: ${{ github.event_name != 'push' || !github.event.repository.is_template }}
+    runs-on: ci-zamesin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Login to Harbor (OCI chart pull)
+        env:
+          HARBOR_USER: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASS: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASS" | helm registry login ${HARBOR_REGISTRY} -u "$HARBOR_USER" --password-stdin
+
+      - name: "Check: name in values.yaml matches repo name"
+        run: |
+          VALUES_NAME=$(grep '^name:' deploy/values.yaml | awk '{print $2}')
+          if [ "$VALUES_NAME" != "$SERVICE_NAME" ]; then
+            echo "::error::values.yaml name='$VALUES_NAME' does not match repo name='$SERVICE_NAME'"
+            echo "Update deploy/values.yaml: name: $SERVICE_NAME"
+            exit 1
+          fi
+          echo "✓ name matches: $VALUES_NAME"
+
+      - name: "Check: helm template renders without errors"
+        run: |
+          helm template test-render oci://${HARBOR_REGISTRY}/${HARBOR_PROJECT}/service-template \
+            --version ${CHART_VERSION} \
+            -f deploy/values.yaml \
+            --set env=staging \
+            --set-string image.tag=validate \
+            > /dev/null
+
+      - name: "Check: alert YAML files are valid"
+        env:
+          IS_TEMPLATE: ${{ github.event.repository.is_template }}
+        run: |
+          shopt -s nullglob
+          for f in deploy/alerts/*.yaml; do
+            echo "Validating $f..."
+            # Guard: __SERVICE_NAME__ placeholder must be replaced before deploy.
+            # ZIS provisioning patches it at clone-time; manual template users
+            # must replace via sed/editor before pushing. In the template repo
+            # itself (is_template=true) the placeholder is expected forever -
+            # skip instead of erroring, real clones (is_template=false) still
+            # enforce this.
+            if grep -q '__SERVICE_NAME__' "$f"; then
+              if [ "$IS_TEMPLATE" = "true" ]; then
+                echo "::notice::$f still has __SERVICE_NAME__ - expected in the template repo itself, skipping."
+                continue
+              fi
+              echo "::error::$f contains unreplaced __SERVICE_NAME__ placeholder. Patch via ZIS provisioning or replace manually with this service's name."
+              exit 1
+            fi
+            python3 -c "
+          import yaml
+          with open('$f') as fh:
+              rules = yaml.safe_load(fh)
+          assert isinstance(rules, list), 'Must be a list of rules'
+          for r in rules:
+              assert 'alert' in r, f'Rule missing alert name: {r}'
+              assert 'expr' in r, f'Rule {r[\"alert\"]} missing expr'
+              assert 'labels' in r and 'severity' in r['labels'], f'Rule {r[\"alert\"]} missing labels.severity'
+              assert r['labels']['severity'] in ('critical','warning','info'), f'Rule {r[\"alert\"]} invalid severity'
+          " || {
+              echo "::error::Invalid alert rules in $f"
+              exit 1
+            }
+          done
+          echo "✓ all alert YAML files valid"
+
+      - name: "Check: image.repository is from r.zmsn.org"
+        run: |
+          REPO=$(grep 'repository:' deploy/values.yaml | head -1 | awk '{print $2}')
+          if [[ "$REPO" != r.zmsn.org/* ]]; then
+            echo "::error::image.repository='$REPO' must start with r.zmsn.org/"
+            exit 1
+          fi
+          echo "✓ image from Harbor: $REPO"
+
+      # Bundled-дерево npm (node-tar, brace-expansion, ip-address, ...) регулярно
+      # ловит HIGH/CRITICAL CVE и валит Trivy-гейт в job `build`. Апгрейд npm не
+      # лечит (новый npm — новые CVE), `overrides` на bundled-deps не действуют —
+      # лечит только вырезка npm из runner-стадии. Ловим регрессию здесь, за 10
+      # секунд, а не после многоминутной сборки образа.
+      - name: "Check: npm вырезан из runtime-образа"
+        run: |
+          # Комментарии вырезаем: в самом Dockerfile описан рецепт и упомянут
+          # антипаттерн — grep по сырому файлу ловил бы собственную документацию.
+          DF=$(sed 's/#.*//' Dockerfile)
+          if grep -qE 'npm +(install|i) +-g +npm' <<< "$DF"; then
+            echo "::error::Dockerfile апгрейдит npm в runner-стадии. Это не решает проблему CVE — свежий npm приносит свои. Вырежьте npm: RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx"
+            exit 1
+          fi
+          if ! grep -qE '^[[:space:]]*RUN[[:space:]]+rm[[:space:]]+-rf[[:space:]]+.*/usr/local/lib/node_modules/npm' <<< "$DF"; then
+            echo "::error::Dockerfile не вырезает npm/npx из runner-стадии → Trivy заблокирует деплой на CVE во вбандленных в npm пакетах. Добавьте в runner-стадию: RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx. Миграции работают без npx — см. migration.command в deploy/values.yaml. Если образ пересобран на базе без npm вовсе — обновите эту проверку."
+            exit 1
+          fi
+          echo "✓ npm вырезан из runtime-образа"
+
+  build:
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    needs: validate
+    # Same reasoning as validate's __SERVICE_NAME__ guard: the template repo
+    # itself never has a real image to build (no GH_PAT for private
+    # @zamesin-team packages either) - skip entirely for is_template, real
+    # clones build normally.
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ci-zamesin
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      sha_short: ${{ steps.meta.outputs.sha_short }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          echo "sha_short=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "image=${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${SERVICE_NAME}:${SHA}" >> "$GITHUB_OUTPUT"
+          # github.ref_name на PR = "<N>/merge" — недопустимый Docker-тег (слэш).
+          # Санитизируем в валидный тег: любой символ вне [A-Za-z0-9._-] → '-'.
+          REF_TAG=$(printf '%s' "$REF_NAME" | tr -c 'A-Za-z0-9._-' '-')
+          echo "ref_tag=${REF_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Use shared buildkitd (persistent layer cache, ZMS-196)
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: remote
+          endpoint: tcp://buildkitd.buildkit.svc.cluster.local:1234
+
+      - name: Login to Harbor
+        env:
+          HARBOR_USER: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASS: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASS" | docker login ${HARBOR_REGISTRY} -u "$HARBOR_USER" --password-stdin
+
+      - name: Build image
+        env:
+          # Used by Dockerfile BuildKit secret-mount to authenticate
+          # against GitHub Packages for @zamesin-team/* private packages.
+          # Fallback to GITHUB_TOKEN, но он не работает для cross-repo
+          # packages — ZIS provisioning должен положить GH_PAT.
+          NODE_AUTH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          docker buildx build --push \
+            --build-arg GIT_SHA=${{ steps.meta.outputs.sha_short }} \
+            --build-arg GIT_REF=${{ github.ref_name }} \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg SERVICE_NAME=${SERVICE_NAME} \
+            --build-arg PROJECT=${HARBOR_PROJECT} \
+            --build-arg COMPONENT=web \
+            --secret id=NODE_AUTH_TOKEN,env=NODE_AUTH_TOKEN \
+            -t ${{ steps.meta.outputs.image }} \
+            -t ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${SERVICE_NAME}:${{ steps.meta.outputs.ref_tag }} \
+            .
+
+      # На self-hosted раннерах (ghr-01) $HOME персистентен между джобами.
+      # aquasecurity/setup-trivy ставит бинарь через install.sh, который НЕ
+      # перезаписывает уже существующий файл и падает с
+      #   install: cannot create regular file '.../trivy-bin/trivy': File exists
+      # если на этой реплике остался бинарь от предыдущего прогона (кэш при этом
+      # промахивается, а при упавшей джобе не сохраняется → коллизия повторяется).
+      # Чистим остаток ПЕРЕД установкой: при кэш-хите trivy-action восстановит
+      # бинарь сам, при кэш-промахе install.sh поставит его в чистую директорию.
+      - name: Clean stale Trivy binary (self-hosted runner hygiene)
+        run: rm -rf "$HOME/.local/bin/trivy-bin"
+
+      - name: Trivy scan (fail on CRITICAL/HIGH)
+        id: trivy
+        env:
+          TRIVY_DISABLE_VEX_NOTICE: "true"
+          # ZMS-196 phase 2: клиент/сервер режим - vuln DB живёт на trivy-server
+          # (ci-shared), скан идёт по образу из Harbor (он уже там после --push)
+          TRIVY_SERVER: http://trivy-server.ci-shared.svc.cluster.local:4954
+          TRIVY_TOKEN: ${{ secrets.TRIVY_SERVER_TOKEN }}
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}
+          format: json
+          output: trivy-report.json
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      # Диагноз вместо голого exit code 1: кто заблокировал деплой, какой CVE
+      # и какой версией чинится — аннотацией на ране и таблицей в Job Summary,
+      # чтобы человек и его LLM-агент видели причину без раскопок лога.
+      - name: Explain Trivy findings (annotation + job summary)
+        if: ${{ failure() && steps.trivy.outcome == 'failure' }}
+        run: |
+          # Отчёта может не быть вовсе: скан падает ещё до образа, если пуст
+          # TRIVY_SERVER_TOKEN или недоступен trivy-server. Без этой ветки
+          # шаг падал бы с «jq: Could not open file», пряча настоящую причину.
+          if [ ! -f trivy-report.json ]; then
+            {
+              echo "## 🛑 Trivy не отработал"
+              echo ""
+              echo "Отчёта нет — скан упал до сканирования образа. Обычная причина: пустой \`TRIVY_SERVER_TOKEN\` в секретах репозитория или недоступный trivy-server. Смотрите лог шага «Trivy scan»."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Trivy не отработал::Отчёта нет — проверьте TRIVY_SERVER_TOKEN в секретах репозитория и доступность trivy-server (лог шага «Trivy scan»)."
+            exit 1
+          fi
+          {
+            echo "## 🛑 Деплой заблокирован Trivy"
+            echo ""
+            echo "| Пакет | Откуда | Где в образе | Установлено | CVE | Severity | Фикс |"
+            echo "|---|---|---|---|---|---|---|"
+            jq -r '.Results[]? as $r |
+            (if $r.Class == "os-pkgs" then "базовый образ"
+             elif ($r.Target | test("node_modules/npm")) then "бандл npm"
+             else "наша зависимость" end) as $src |
+            $r.Vulnerabilities[]? |
+            "| \(.PkgName) | \($src) | `\($r.Target)` | \(.InstalledVersion) | [\(.VulnerabilityID)](https://avd.aquasec.com/nvd/\(.VulnerabilityID | ascii_downcase)) | \(.Severity) | \(.FixedVersion // "нет") |"' trivy-report.json
+            echo ""
+            echo '**Что делать — смотрите колонку «Откуда», лечение разное:**'
+            echo ""
+            echo '- **наша зависимость** → пин через `overrides` в package.json + `npm install --package-lock-only`, затем ОБЯЗАТЕЛЬНО `npm ci --dry-run` — это ровно та проверка, что падает в сборке: без неё уезжает lock, где пин проставлен, а транзитивный узел потерян, и CI встаёт с `npm error code EUSAGE … Missing: <pkg> from lock file`. Коммит во все деплоящиеся ветки (main/develop).'
+            echo '- **бандл npm** (вбандленное дерево внутри самого npm) → `overrides` на него не действуют, `npm install -g npm@latest` лечит только до следующего CVE. Правильный фикс — вырезать npm из runner-стадии Dockerfile: `RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx` (миграции зовут prisma CLI напрямую — см. `migration.command` в deploy/values.yaml).'
+            echo '- **базовый образ** (`libcrypto3`, `libssl3`, `busybox`, `zlib`) → `overrides` в package.json не помогут вообще. В runner-стадии уже стоит `apk upgrade --no-cache`, обычно хватает пересборки; если CVE горит и после неё — фикс ещё не доехал до репозитория Alpine, ждём или эскалируем в platform.'
+            echo ""
+            echo 'Полный рецепт: `docs/ai/cookbook/troubleshoot-deploy.md`, секция «Trivy scan упал на CVE». `.trivyignore` — крайняя мера только для CVE без фикс-версии, с обоснованием и согласованием владельца.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.Results[]? as $r |
+            (if $r.Class == "os-pkgs" then "базовый образ: пересобрать (в Dockerfile есть apk upgrade); если горит и после — фикса ещё нет в репозитории Alpine"
+             elif ($r.Target | test("node_modules/npm")) then "бандл npm: вырезать npm из runner-стадии Dockerfile, overrides сюда не достают"
+             else "наша зависимость: пин в overrides package.json, затем npm ci --dry-run перед пушем (все деплоящиеся ветки)" end) as $how |
+            $r.Vulnerabilities[]? |
+            "::error title=Trivy заблокировал деплой::\(.PkgName) \(.InstalledVersion) (\($r.Target)) — \(.VulnerabilityID) (\(.Severity)), фикс: \(.FixedVersion // "нет"). \($how). Рецепт: docs/ai/cookbook/troubleshoot-deploy.md"' trivy-report.json
+  deploy:
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: false
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ci-zamesin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine environment
+        id: env
+        run: |
+          if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "namespace=production" >> "$GITHUB_OUTPUT"
+            echo "values_file=deploy/values.prod.yaml" >> "$GITHUB_OUTPUT"
+            echo "env_name=prod" >> "$GITHUB_OUTPUT"
+          else
+            echo "namespace=staging" >> "$GITHUB_OUTPUT"
+            echo "values_file=deploy/values.staging.yaml" >> "$GITHUB_OUTPUT"
+            echo "env_name=staging" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_B64 }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Setup helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: Login to Harbor (OCI chart pull)
+        env:
+          HARBOR_USER: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASS: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASS" | helm registry login ${HARBOR_REGISTRY} -u "$HARBOR_USER" --password-stdin
+
+      - name: Helm upgrade
+        run: |
+          ALERT_ARGS=""
+          if [ -d deploy/alerts ]; then
+            for f in deploy/alerts/*.yaml; do
+              [ -f "$f" ] || continue
+              ALERT_NAME=$(basename "$f" .yaml)
+              ALERT_ARGS="${ALERT_ARGS} --set-file extraAlerts.${ALERT_NAME}=$f"
+            done
+          fi
+
+          DASHBOARD_ARGS=""
+          if [ -d deploy/dashboards ]; then
+            for f in deploy/dashboards/*.json; do
+              [ -f "$f" ] || continue
+              DASH_NAME=$(basename "$f" .json)
+              DASHBOARD_ARGS="${DASHBOARD_ARGS} --set-file extraDashboards.${DASH_NAME}=$f"
+            done
+          fi
+
+          helm upgrade --install ${SERVICE_NAME} oci://${HARBOR_REGISTRY}/${HARBOR_PROJECT}/service-template \
+            --version ${CHART_VERSION} \
+            -n ${{ steps.env.outputs.namespace }} \
+            -f deploy/values.yaml \
+            -f ${{ steps.env.outputs.values_file }} \
+            --set env=${{ steps.env.outputs.env_name }} \
+            --set-string image.tag=${{ needs.build.outputs.sha_short }} \
+            --set-string gitRef=${{ github.ref_name }} \
+            --set-string buildDate="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            $ALERT_ARGS \
+            $DASHBOARD_ARGS \
+            --wait --timeout 10m
+
+      - name: Verify rollout
+        run: helm -n ${{ steps.env.outputs.namespace }} status ${SERVICE_NAME} --show-resources
+
+      - name: Diagnose failed deploy
+        if: ${{ failure() }}
+        env:
+          DEPLOY_NAMESPACE: ${{ steps.env.outputs.namespace }}
+        run: |
+          # Status/events only: do not print Secret data, env values or kubeconfig.
+          [ -n "$DEPLOY_NAMESPACE" ] || exit 0
+          kubectl -n "$DEPLOY_NAMESPACE" get jobs,pods -l "app.kubernetes.io/name=${SERVICE_NAME}" -o wide || true
+          kubectl -n "$DEPLOY_NAMESPACE" get jobs -l "app.kubernetes.io/name=${SERVICE_NAME}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{.status}{"\n"}{end}' || true
+          kubectl -n "$DEPLOY_NAMESPACE" get events --field-selector type=Warning --sort-by=.lastTimestamp | tail -40 || true
+          kubectl -n "$DEPLOY_NAMESPACE" describe resourcequota || true
+          kubectl get nodes -o wide || true
+          kubectl describe nodes | sed -n '/Allocated resources:/,/Events:/p' || true
+

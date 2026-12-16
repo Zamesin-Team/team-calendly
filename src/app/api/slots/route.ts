@@ -2,9 +2,13 @@ import { NextRequest } from "next/server";
 import { getSlots, addSlot, bookSlot, deleteSlot, cancelBooking, getEvents, getBlocks } from "@/lib/sheets";
 import { createCalendarEvent, deleteCalendarEvent } from "@/lib/gcal";
 import { isAuthenticated } from "@/lib/auth";
+import { runtimeEnv } from "@/lib/runtime-env";
 import { findSlotConflict, isTooSoonForBooking, effectiveZoomLink, MIN_BOOKING_LEAD_HOURS } from "@/lib/conflict";
 
-const DEFAULT_ZOOM = process.env.NEXT_PUBLIC_ZOOM_LINK || "";
+// Читаем при запросе, а не при сборке: на k3s значение приходит из Vault при запуске пода.
+function defaultZoom() {
+  return runtimeEnv("NEXT_PUBLIC_ZOOM_LINK");
+}
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +42,7 @@ export async function POST(request: NextRequest) {
       }
       const duration = duration_minutes || 30;
       const [slots, blocks] = await Promise.all([getSlots(), getBlocks()]);
-      const newSlotZoom = effectiveZoomLink(zoom_link, targetEvent, DEFAULT_ZOOM);
+      const newSlotZoom = effectiveZoomLink(zoom_link, targetEvent, defaultZoom());
       const conflict = findSlotConflict({
         date,
         time,
@@ -47,7 +51,7 @@ export async function POST(request: NextRequest) {
         slots,
         blocks,
         events,
-        defaultZoom: DEFAULT_ZOOM,
+        defaultZoom: defaultZoom(),
       });
       if (conflict.conflict) {
         return Response.json({
@@ -96,7 +100,7 @@ export async function POST(request: NextRequest) {
       // Create calendar event in the interviewer's calendar
       const events = await getEvents();
       const slotEvent = events.find((e) => e.id === targetSlot.event_id);
-      const zoomLink = effectiveZoomLink(targetSlot.zoom_link, slotEvent, DEFAULT_ZOOM);
+      const zoomLink = effectiveZoomLink(targetSlot.zoom_link, slotEvent, defaultZoom());
 
       await createCalendarEvent({
         interviewer_email: targetSlot.interviewer_email,
