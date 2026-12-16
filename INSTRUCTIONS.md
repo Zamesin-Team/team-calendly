@@ -18,7 +18,7 @@
 |-----|--------|
 | Главная (без типа) | https://team-calendly.up.railway.app/ |
 | Публичная страница типа | https://team-calendly.up.railway.app/{slug} |
-| Админка | https://team-calendly.up.railway.app/admin (защищена паролем - zamesin2026) |
+| Админка | https://team-calendly.up.railway.app/admin (защищена паролем — пароль у Леры, в репо его не пишем) |
 
 Каждому типу события — **своя ссылка** вида `/{slug}`. Кнопка «Копировать ссылку» рядом с типом в админке.
 
