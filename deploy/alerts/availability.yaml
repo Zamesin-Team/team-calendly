@@ -1,0 +1,12 @@
+# Availability alerts для team-calendly.
+# Из шаблонных правил оставлено только «сервис лёг»: метрик http_requests_* и
+# гистограмм задержек у сервиса нет — остальные шаблонные правила не сработали бы никогда.
+- alert: team-calendlyDown
+  expr: up{job="team-calendly"} == 0
+  for: 2m
+  labels:
+    severity: critical
+    category: availability
+  annotations:
+    summary: "team-calendly is down ({{ $labels.namespace }})"
+    description: "Pod {{ $labels.instance }} unreachable 2+ min. Check logs and recent deploys."

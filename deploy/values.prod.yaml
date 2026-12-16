@@ -1,0 +1,18 @@
+## Production overrides. Host выставляет ZIS-провижининг (поле «Домен»):
+## для *.zmsn.org остаётся wildcard tlsSecret, для своего домена — DNS и issuer руками.
+
+replicas: 2
+
+resources:
+  cpu: "25m"
+  memory: "192Mi"
+  cpuLimit: "500m"
+  memoryLimit: "512Mi"
+
+hosts:
+  - host: team-calendly.zmsn.org
+    tlsSecret: wildcard-zmsn-org-tls
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

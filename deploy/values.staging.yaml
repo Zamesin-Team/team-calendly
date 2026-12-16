@@ -1,0 +1,11 @@
+replicas: 1
+
+resources:
+  cpu: "25m"
+  memory: "192Mi"
+  cpuLimit: "500m"
+  memoryLimit: "512Mi"
+
+hosts:
+  - host: team-calendly.stg.zmsn.org
+    tlsSecret: wildcard-zmsn-org-tls

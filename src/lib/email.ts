@@ -1,10 +1,6 @@
 import emailjs from "emailjs-com";
 import { generateGoogleCalendarUrl } from "@/lib/calendar";
-
-const SERVICE_ID = process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID || "";
-const CANDIDATE_TEMPLATE_ID = process.env.NEXT_PUBLIC_EMAILJS_CANDIDATE_TEMPLATE_ID || "";
-const INTERVIEWER_TEMPLATE_ID = process.env.NEXT_PUBLIC_EMAILJS_INTERVIEWER_TEMPLATE_ID || "";
-const PUBLIC_KEY = process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY || "";
+import { loadPublicConfig } from "@/lib/public-config";
 
 export async function sendBookingEmails(params: {
   candidate_name: string;
@@ -18,6 +14,12 @@ export async function sendBookingEmails(params: {
   duration_minutes: number;
   zoom_link: string;
 }) {
+  const { emailjs: cfg } = await loadPublicConfig();
+  const SERVICE_ID = cfg.serviceId;
+  const CANDIDATE_TEMPLATE_ID = cfg.candidateTemplateId;
+  const INTERVIEWER_TEMPLATE_ID = cfg.interviewerTemplateId;
+  const PUBLIC_KEY = cfg.publicKey;
+
   if (!SERVICE_ID || !PUBLIC_KEY) {
     console.warn("EmailJS not configured, skipping emails");
     return;

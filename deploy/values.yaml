@@ -1,0 +1,51 @@
+## Base config для team-calendly (запись на встречи).
+## Чарт: oci://r.zmsn.org/zmsn/service-template
+##
+## Сервис подхвачен ZIS-провижинингом (Infra-сервис, режим «существующий репозиторий», ZIS-139):
+##   - имя репо = имя сервиса (CI проверяет соответствие)
+##   - секреты: Vault secret/zmsn/team-calendly/<env> (env = staging | prod), ключи — в .env.example
+##   - host в values.staging/prod.yaml выставляет провижининг
+
+name: team-calendly
+project: zmsn
+component: web
+
+image:
+  repository: r.zmsn.org/zmsn/team-calendly
+  tag: "main"                    # CI переопределит на git SHA
+  pullPolicy: IfNotPresent
+  pullSecrets:
+    - name: harbor-pull-secret
+
+replicas: 1
+port: 3000
+metricsPath: /api/metrics
+
+healthCheck:
+  liveness: /api/health
+  readiness: /api/health
+
+resources:
+  cpu: "25m"
+  memory: "192Mi"
+  cpuLimit: "500m"
+  memoryLimit: "512Mi"
+
+hosts: []
+
+# ESO подтянет всё из secret/zmsn/team-calendly/<env> в один K8s Secret → envFrom.
+secrets:
+  enabled: true
+  refreshInterval: "1m"
+
+# /api/metrics — минимальный эндпоинт без зависимостей (uptime, память): хватает для `up`.
+monitoring:
+  enabled: true
+
+# Базы у сервиса нет (данные в Google Таблице) — миграций нет.
+migration:
+  enabled: false
+
+# Алерты из deploy/alerts/*.yaml CI передаёт через --set-file.
+alerts:
+  enabled: false
